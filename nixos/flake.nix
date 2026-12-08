@@ -23,6 +23,11 @@
       url = "github:mattpocock/skills";
     };
 
+    modern-web-guidance = {
+      flake = false;
+      url = "github:GoogleChrome/modern-web-guidance";
+    };
+
     nixpkgs = {
       url = "github:NixOS/nixpkgs/nixos-unstable";
     };
