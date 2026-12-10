@@ -17,7 +17,7 @@
 #
 # Usage:
 #   - Walker: search "Windows"
-#   - CLI:    windows-vm [launch [-k]|install|web|stop|status|logs|remove]
+#   - CLI:    windows-vm [launch [-k] [--no-usb|--usb vid:pid]|install|web|stop|status|logs|remove]
 
 let
   # Declarative VM settings (changes apply on the next VM start).
@@ -52,11 +52,12 @@ let
         PASSWORD = password;
         PROTECT = "Y";
         TZ = timezone;
-        ARGUMENTS = "-rtc base=localtime,clock=host,driftfix=slew";
+        ARGUMENTS = "-rtc base=localtime,clock=host,driftfix=slew \${WINDOWS_VM_USB_ARGS:-}";
       };
       devices = [
         "/dev/kvm"
         "/dev/net/tun"
+        "/dev/bus/usb"
       ];
       cap_add = [ "NET_ADMIN" ];
       ports = [
@@ -103,6 +104,7 @@ let
       hyprland
       jq
       libnotify
+      udisks2
       util-linux
       xdg-utils
     ];
@@ -115,6 +117,8 @@ let
       WIN_PASS="${password}"
       KRB5_CONF="${krb5Conf}"
       LOCK_FILE="''${XDG_RUNTIME_DIR:-/run/user/$UID}/windows-vm.lock"
+      USB_ARGS=""
+      USB_SUMMARY=""
 
       dc() {
         docker compose -p windows-vm -f "$COMPOSE_FILE" "$@"
@@ -251,11 +255,133 @@ let
         echo "Quando o desktop do Windows aparecer, feche a aba e abra 'Windows' no Walker (ou rode 'windows-vm launch')."
       }
 
+      find_usb_sysfs_dir() {
+        local dir
+        dir=$(readlink -f "/sys/block/$1/device")
+        while [[ "$dir" != "/" && -n "$dir" ]]; do
+          if [[ -f "$dir/busnum" && -f "$dir/devpath" && -f "$dir/idVendor" && -f "$dir/idProduct" ]]; then
+            printf '%s\n' "$dir"
+            return 0
+          fi
+          dir="''${dir%/*}"
+        done
+        return 1
+      }
+
+      unmount_block_device() {
+        local dev="$1"
+        local part mountpoint msg
+        while IFS=$'\t' read -r part mountpoint; do
+          if [[ -n "$mountpoint" ]]; then
+            echo "Desmontando /dev/$part ($mountpoint)..."
+            if ! udisksctl unmount -b "/dev/$part" >/dev/null 2>&1 && ! umount "/dev/$part" 2>/dev/null; then
+              msg="Não foi possível desmontar /dev/$part ($mountpoint). Feche arquivos abertos no pendrive e tente novamente."
+              echo "Erro: $msg" >&2
+              notify -u critical "Windows VM" "$msg"
+              return 1
+            fi
+          fi
+        done < <(
+          lsblk -J -o NAME,MOUNTPOINT "/dev/$dev" 2>/dev/null \
+            | jq -r '.. | objects | select(has("name") and ((.mountpoint // "") != "")) | [.name, .mountpoint] | @tsv'
+        )
+      }
+
+      resolve_usb_args() {
+        local spec="$1"
+        USB_ARGS=""
+        USB_SUMMARY=""
+
+        if [[ -n "$spec" ]]; then
+          if [[ ! "$spec" =~ ^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$ ]]; then
+            echo "Erro: formato inválido '$spec'. Use vendor:product em hex (ex.: 0781:5580)." >&2
+            exit 1
+          fi
+          local vendor="''${spec%%:*}"
+          local product="''${spec##*:}"
+          USB_ARGS="-device usb-host,vendorid=0x$vendor,productid=0x$product"
+          USB_SUMMARY="$vendor:$product"
+          echo "Passando dispositivo USB $vendor:$product para a VM."
+          return 0
+        fi
+
+        local devs=()
+        mapfile -t devs < <(
+          lsblk -J -d -o NAME,TRAN,RM,SIZE,MODEL,VENDOR 2>/dev/null \
+            | jq -r '.blockdevices[]? | select(.tran == "usb" and (.rm == true or .rm == "1" or .rm == 1)) | [.name, (.size // "?"), ((.vendor // "") + " " + (.model // "") | gsub("^ +| +$"; ""))] | @tsv'
+        )
+
+        if ((''${#devs[@]} == 0)); then
+          return 0
+        fi
+
+        local entry dev size label usb_dir busnum devpath vendor product port_key
+        local seen_ports=""
+        for entry in "''${devs[@]}"; do
+          IFS=$'\t' read -r dev size label <<< "$entry"
+          unmount_block_device "$dev"
+
+          if ! usb_dir=$(find_usb_sysfs_dir "$dev"); then
+            echo "Aviso: ignorando /dev/$dev (não localizado no sysfs USB)." >&2
+            continue
+          fi
+
+          busnum=$(<"$usb_dir/busnum")
+          devpath=$(<"$usb_dir/devpath")
+          vendor=$(<"$usb_dir/idVendor")
+          product=$(<"$usb_dir/idProduct")
+
+          port_key="$busnum:$devpath"
+          if [[ " $seen_ports " == *" $port_key "* ]]; then
+            continue
+          fi
+          seen_ports="$seen_ports $port_key"
+
+          USB_ARGS="''${USB_ARGS:+$USB_ARGS }-device usb-host,hostbus=$busnum,hostport=$devpath"
+          USB_SUMMARY="''${USB_SUMMARY:+$USB_SUMMARY, }''${label:-USB} ($size)"
+          echo "Passando /dev/$dev (''${label:-USB}, $size, USB $vendor:$product, bus $busnum porta $devpath) para a VM."
+        done
+      }
+
       cmd_launch() {
         local keep_alive=false
-        if [[ "''${1:-}" == "--keep-alive" || "''${1:-}" == "-k" ]]; then
-          keep_alive=true
-        fi
+        local attach_usb=true
+        local explicit_usb=false
+        local usb_spec=""
+
+        while (($# > 0)); do
+          case "$1" in
+            -k|--keep-alive)
+              keep_alive=true
+              shift
+              ;;
+            --no-usb)
+              attach_usb=false
+              shift
+              ;;
+            --usb)
+              attach_usb=true
+              explicit_usb=true
+              if [[ -n "''${2:-}" && "$2" != -* ]]; then
+                usb_spec="$2"
+                shift 2
+              else
+                shift
+              fi
+              ;;
+            --usb=*)
+              attach_usb=true
+              explicit_usb=true
+              usb_spec="''${1#--usb=}"
+              shift
+              ;;
+            *)
+              echo "Opção desconhecida para launch: $1" >&2
+              show_usage >&2
+              exit 1
+              ;;
+          esac
+        done
 
         exec {lock_fd}>"$LOCK_FILE"
         if ! flock -n "$lock_fd"; then
@@ -268,13 +394,29 @@ let
 
         # First-time run: trigger automated install and open the web viewer
         if ! has_disk_image; then
+          if [[ "$explicit_usb" == "true" ]]; then
+            echo "Erro: não use --usb durante a instalação inicial do Windows." >&2
+            exit 1
+          fi
           cmd_install
           exit 0
         fi
 
-        if [[ "$(container_status)" != "running" ]]; then
-          notify -t 5000 "Windows VM" "Iniciando Windows..."
-          dc up -d
+        if [[ "$(container_status)" == "running" ]]; then
+          if [[ "$explicit_usb" == "true" ]]; then
+            echo "Erro: a VM já está rodando. Pare com 'windows-vm stop' antes de iniciar com --usb." >&2
+            exit 1
+          fi
+        else
+          if [[ "$attach_usb" == "true" ]]; then
+            resolve_usb_args "$usb_spec"
+          fi
+          if [[ -n "$USB_SUMMARY" ]]; then
+            notify -t 5000 "Windows VM" "Iniciando Windows com USB: $USB_SUMMARY"
+          else
+            notify -t 5000 "Windows VM" "Iniciando Windows..."
+          fi
+          WINDOWS_VM_USB_ARGS="$USB_ARGS" dc up -d
         fi
 
         if ! wait_for_rdp; then
@@ -350,7 +492,9 @@ let
       Uso: windows-vm <comando> [opções]
 
       Comandos:
-        launch [-k|--keep-alive]  Inicia a VM e conecta via RDP (desliga ao fechar, salvo com -k)
+        launch [-k] [--no-usb|--usb vid:pid]
+                                  Inicia a VM e conecta via RDP (desliga ao fechar, salvo com -k)
+                                  Passa pendrives USB removíveis automaticamente (use --no-usb para desativar)
         install                   Inicia a instalação inicial e abre o console web (127.0.0.1:8006)
         web                       Abre o console web da VM no navegador (127.0.0.1:8006)
         stop                      Desliga a VM graciosamente (ACPI)
@@ -362,6 +506,7 @@ let
 
       case "''${1:-launch}" in
         launch)  shift || true; cmd_launch "$@" ;;
+        -k|--keep-alive|--no-usb|--usb|--usb=*) cmd_launch "$@" ;;
         install) cmd_install ;;
         web)     cmd_web ;;
         stop)    cmd_stop ;;
