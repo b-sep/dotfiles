@@ -1,12 +1,26 @@
 { config, inputs, lib, pkgs, ... }:
 
 let
-  system = pkgs.stdenv.hostPlatform.system;
   agentsMd = ../../../../shared/AGENTS.md;
   agentSkills = {
     modern-web-guidance = "${inputs.modern-web-guidance}/skills/modern-web-guidance";
     teach = "${inputs.mattpocock-skills}/skills/productivity/teach";
   };
+  firefoxMcp = pkgs.buildNpmPackage {
+    pname = "firefox-mcp";
+    version = "${(builtins.fromJSON (builtins.readFile "${inputs.firefox-mcp}/package.json")).version}-${inputs.firefox-mcp.shortRev or "dirty"}";
+    src = inputs.firefox-mcp;
+    npmDepsHash = "sha256-eEsatjsovS77l00qdDsW/SmL0+MDEBE5dA0PoqsHTvE=";
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    # Skip geckodriver's postinstall binary download; provide nixpkgs geckodriver on PATH instead.
+    npmFlags = [ "--ignore-scripts" ];
+    postInstall = ''
+      wrapProgram $out/bin/firefox-mcp \
+        --prefix PATH : ${lib.makeBinPath [ pkgs.geckodriver ]}
+    '';
+    meta.mainProgram = "firefox-mcp";
+  };
+  system = pkgs.stdenv.hostPlatform.system;
   mcpRemote = inputs.llm-agents.packages.${system}.mcp-remote;
   auvpMcp = pkgs.writeShellScript "mcp-auvp" ''
     token=''${AUVP_API_KEY//[$'\r\n']/}
@@ -61,7 +75,7 @@ in
             "--pref"
             "remote.prefs.recommended=false"
           ];
-          command = lib.getExe pkgs.firefox-devtools-mcp;
+          command = lib.getExe firefoxMcp;
         };
         github = {
           args = ["stdio"];

@@ -2,6 +2,11 @@
   description = "Nodix";
 
   inputs = {
+    firefox-mcp = {
+      flake = false;
+      url = "github:mozilla/firefox-mcp";
+    };
+
     home-manager = {
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";

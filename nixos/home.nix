@@ -18,7 +18,6 @@ in
 
     packages = with pkgs; [
       cliamp
-      ente-auth
       evince
       file
       fortune
@@ -27,11 +26,8 @@ in
       hyprpaper
       hyprpicker
       inputs.openbot.packages.${system}.default
-      inputs.llm-agents.packages.${system}.hermes-agent
-      inputs.llm-agents.packages.${system}.hermes-desktop
       inputs.llm-agents.packages.${system}.orca
       insomnia
-      logisim-evolution
       loupe
       man-pages
       mlocate
