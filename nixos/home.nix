@@ -2,6 +2,28 @@
 { config, inputs, pkgs, ... }:
 let
   system = pkgs.stdenv.hostPlatform.system;
+
+  # Workaround for WebKitGTK + NVIDIA 580 (GTX 1070) sync_file FD leak
+  # (`Attempt to wait on invalid sync FD: -24`) that freezes WebKitWebProcess
+  # when hitting the default 1024 soft NOFILE limit. Disabling the DMABUF
+  # renderer stops the leak but causes UI/subtitle glitches, so raise the
+  # soft FD limit to the session hard limit (524288) instead.
+  stremioWrapped = pkgs.symlinkJoin {
+    name = "stremio-linux-shell";
+    paths = [ pkgs.stremio-linux-shell ];
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    postBuild = ''
+      rm $out/bin/stremio
+      makeWrapper ${pkgs.stremio-linux-shell}/bin/stremio $out/bin/stremio \
+        --run 'ulimit -Sn "$(ulimit -Hn)"'
+
+      rm $out/share/dbus-1/services/com.stremio.Stremio.service
+      substitute \
+        ${pkgs.stremio-linux-shell}/share/dbus-1/services/com.stremio.Stremio.service \
+        $out/share/dbus-1/services/com.stremio.Stremio.service \
+        --replace-fail "${pkgs.stremio-linux-shell}/bin/stremio" "$out/bin/stremio"
+    '';
+  };
 in
 {
   imports = [
@@ -32,6 +54,7 @@ in
       man-pages
       mlocate
       playerctl
+      stremioWrapped
       tree
       valgrind
     ];

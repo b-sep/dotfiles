@@ -123,7 +123,6 @@
     ruby_4_0
     spotify
     steam-run
-    stremio-linux-shell
     wget
     wl-clipboard
     unzip

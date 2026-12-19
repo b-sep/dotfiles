@@ -104,6 +104,7 @@
     };
 
     herdr = {
+      desktop.enable = true;
       enable = true;
     };
 
