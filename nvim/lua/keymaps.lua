@@ -37,12 +37,15 @@ keymap('n', '<A-l>', '<Cmd>vertical resize -2<CR>', opts)
 keymap('n', '<A-j>', '<Cmd>resize -2<CR>', opts)
 keymap('n', '<A-k>', '<Cmd>resize +2<CR>', opts)
 keymap({ 'n', 'i' }, '<C-e>', function() custom_picker('find_files') end, opts)
-keymap('n', '<Esc>', '<Cmd>noh<CR>', opts)
+local mc_ns = vim.api.nvim_create_namespace('nvim.multicursor')
+keymap('n', '<Esc>', function()
+  vim.cmd.nohlsearch()
+  vim.api.nvim_buf_clear_namespace(0, mc_ns, 0, -1)
+end, opts)
 
 -- Insert mode --
 keymap('i', '<S-Tab>', '<C-d>', opts)
 keymap('i', '<A-z>', '<ESC><Cmd>set wrap!<CR>', opts)
-keymap('i', '<C-\\>', function() require('Comment.api').toggle.linewise.current() end, opts)
 
 -- Visual mode --
 keymap('v', '<tab>', '>gv', opts)

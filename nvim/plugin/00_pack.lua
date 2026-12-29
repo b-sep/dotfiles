@@ -19,11 +19,6 @@ vim.api.nvim_create_autocmd('PackChanged', {
   end,
 })
 
--- Convenience commands for vim.pack management
-vim.api.nvim_create_user_command('PackUpdate', function()
-  vim.pack.update()
-end, { desc = 'Update plugins managed by vim.pack' })
-
 vim.api.nvim_create_user_command('PackClean', function()
   local inactive = vim.iter(vim.pack.get())
     :filter(function(p)
