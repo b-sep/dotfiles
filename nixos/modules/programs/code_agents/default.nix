@@ -2,9 +2,9 @@
 
 let
   agentsMd = ../../../../shared/AGENTS.md;
-  agentSkills = {
+  agentSkills = dir: {
+    impeccable = "${inputs.impeccable}/${dir}/skills/impeccable";
     modern-web-guidance = "${inputs.modern-web-guidance}/skills/modern-web-guidance";
-    teach = "${inputs.mattpocock-skills}/skills/productivity/teach";
   };
   firefoxMcp = pkgs.buildNpmPackage {
     pname = "firefox-mcp";
@@ -38,24 +38,35 @@ in
       enable = true;
       enableMcpIntegration = true;
       package = inputs.llm-agents.packages.${system}.antigravity-cli;
-      skills = agentSkills;
+      skills = agentSkills ".agent";
     };
 
     claude-code = {
+      agentsDir = "${inputs.impeccable}/.claude/agents";
       context = agentsMd;
       enable = true;
       enableMcpIntegration = true;
       package = inputs.llm-agents.packages.${system}.claude-code;
-      skills = agentSkills;
+      skills = agentSkills ".claude";
     };
 
     opencode = {
+      commands = {
+        impeccable = builtins.readFile "${inputs.impeccable}/.opencode/commands/impeccable.md";
+      };
       context = agentsMd;
       enable = true;
       enableMcpIntegration = true;
       mutableSettings = true; # avoids collisions with files OpenCode rewrites
       package = inputs.llm-agents.packages.${system}.opencode2;
-      skills = agentSkills;
+      skills = agentSkills ".opencode";
+    };
+
+    t3code = {
+      enable = true;
+      package = pkgs.t3code.override {
+        enableCodex = false;
+      };
     };
 
     ## mcp servers ##

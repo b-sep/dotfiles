@@ -19,13 +19,13 @@
       url = "github:hyprwm/Hyprland/49b566a9780413a2498b7e8b925337ddb41a41a7";
     };
 
-    llm-agents = {
-      url = "github:numtide/llm-agents.nix";
+    impeccable = {
+      flake = false;
+      url = "github:pbakaus/impeccable";
     };
 
-    mattpocock-skills = {
-      flake = false;
-      url = "github:mattpocock/skills";
+    llm-agents = {
+      url = "github:numtide/llm-agents.nix";
     };
 
     modern-web-guidance = {
